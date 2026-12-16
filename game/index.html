@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zhixia's Snowy Cabin — Spot the Difference</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Georgia, 'Times New Roman', serif; background:#141b33; color:#fdf6e3; }
+  header { text-align:center; padding:14px 10px 6px; }
+  h1 { margin:0; font-size:30px; letter-spacing:.5px; }
+  .sub { opacity:.85; margin:4px 0 0; font-size:15px; }
+  #hud { display:flex; gap:18px; justify-content:center; align-items:center; flex-wrap:wrap; padding:10px; font-size:18px; }
+  #hud b { color:#ffd76a; }
+  button { font:inherit; font-size:16px; padding:6px 16px; border-radius:999px; border:2px solid #ffd76a; background:#26315e; color:#fdf6e3; cursor:pointer; }
+  button:hover { background:#33427e; }
+  #dots { display:flex; gap:6px; }
+  .dot { width:14px; height:14px; border-radius:50%; border:2px solid #ffd76a; background:transparent; }
+  .dot.on { background:#ffd76a; box-shadow:0 0 8px #ffd76a; }
+  #board { display:flex; gap:14px; justify-content:center; padding:4px 14px 18px; flex-wrap:wrap; }
+  .panel { position:relative; width:min(520px, 96vw); border:4px solid #8a5a33; border-radius:14px; overflow:hidden; box-shadow:0 10px 30px rgba(0,0,0,.5); cursor:pointer; background:#2b2140; }
+  .panel svg { display:block; width:100%; height:auto; }
+  .panel.shake { animation:shake .35s; }
+  @keyframes shake { 25%{transform:translateX(-5px)} 75%{transform:translateX(5px)} }
+  .mark { position:absolute; border:4px solid #ffd76a; border-radius:50%; box-shadow:0 0 0 2px rgba(0,0,0,.35), 0 0 14px #ffd76a; pointer-events:none; transform:translate(-50%,-50%); }
+  .miss { position:absolute; color:#ff5a5a; font-size:30px; font-weight:bold; pointer-events:none; transform:translate(-50%,-50%); animation:fade 0.9s forwards; }
+  @keyframes fade { to { opacity:0; } }
+  .hintring { position:absolute; border:4px dashed #7ee2ff; border-radius:50%; pointer-events:none; transform:translate(-50%,-50%); animation:pulse .5s 3 alternate; }
+  @keyframes pulse { from{opacity:.35} to{opacity:1} }
+  #cursor { position:absolute; border:3px dashed #7ee2ff; border-radius:50%; width:54px; height:54px; pointer-events:none; transform:translate(-50%,-50%); display:none; }
+  #msg { text-align:center; font-size:20px; min-height:28px; padding-bottom:16px; color:#ffd76a; }
+  .snow { animation:fall linear infinite; }
+  @keyframes fall { from{transform:translateY(-12px)} to{transform:translateY(14px)} }
+  .flame { transform-origin:center bottom; animation:flick .7s ease-in-out infinite alternate; }
+  @keyframes flick { from{transform:scaleY(.92)} to{transform:scaleY(1.08)} }
+  .steam { animation:rise 2.2s ease-in-out infinite; opacity:.8; }
+  @keyframes rise { 0%{transform:translateY(0);opacity:0} 40%{opacity:.85} 100%{transform:translateY(-16px);opacity:0} }
+</style>
+</head>
+<body>
+<header>
+  <h1>❄ Zhixia's Snowy Cabin ❄</h1>
+  <p class="sub">Spot the 10 differences between the two pictures. Click either picture.</p>
+</header>
+<div id="hud">
+  <span>Found <b id="found">0</b> / 10</span>
+  <span><b id="left">10</b> still hiding</span>
+  <span>Time <b id="time">0:00</b></span>
+  <span>Misses <b id="misses">0</b></span>
+  <span id="dots"></span>
+  <button id="hintBtn" type="button">Hint (+15s)</button>
+  <button id="restartBtn" type="button">Restart</button>
+</div>
+<div id="board">
+  <div class="panel" id="panelA" aria-label="First picture"></div>
+  <div class="panel" id="panelB" aria-label="Second picture"></div>
+</div>
+<div id="msg"></div>
+
+<script>
+'use strict';
+// Ten differences, coordinates in the 520x420 scene space.
+const DIFFS = [
+  { x: 92,  y: 74,  r: 34, name: 'the moon slipped away' },
+  { x: 262, y: 52,  r: 30, name: 'the garland star is gone' },
+  { x: 296, y: 116, r: 32, name: 'her ribbon changed colour' },
+  { x: 268, y: 208, r: 30, name: 'her silver bell is missing' },
+  { x: 432, y: 298, r: 42, name: 'the fireplace went out' },
+  { x: 66,  y: 238, r: 38, name: 'the lamp went dark' },
+  { x: 148, y: 352, r: 40, name: 'the cat wandered off' },
+  { x: 348, y: 322, r: 38, name: 'the teapot changed colour' },
+  { x: 466, y: 148, r: 34, name: 'a book vanished from the shelf' },
+  { x: 392, y: 368, r: 36, name: 'a red gift appeared' }
+];
+
+// One drawing function makes both pictures; `after` flips exactly the
+// ten details above, so nothing else can drift between the panels.
+function scene(after) {
+  const stars = [[40,46],[140,38],[118,112],[58,128],[160,84],[30,86]]
+    .map(([x,y],i)=>`<circle class="snow" style="animation-duration:${2.4+i*0.5}s" cx="${x}" cy="${y}" r="2.4" fill="#fff"/>`).join('');
+  const garland = [180,215,250,285,320,355].map((x,i)=>
+    `<circle cx="${x}" cy="${44+Math.sin(i)*7}" r="6" fill="${['#ff6b6b','#ffd76a','#7ee2ff','#9dff9d','#ffb3d9','#ffd76a'][i]}"/>`).join('');
+  const books = [404,424,444].map((x,i)=>
+    `<rect x="${x}" y="126" width="16" height="44" rx="3" fill="${['#7a4a8c','#3f7d5c','#b3543f'][i]}"/>`).join('');
+  return `
+  <svg viewBox="0 0 520 420" role="img" aria-label="Zhixia in a snowy cabin">
+    <rect width="520" height="420" fill="#3a2a4d"/>
+    <rect y="330" width="520" height="90" fill="#5d3d24"/>
+    ${[0,1,2,3,4,5].map(i=>`<line x1="0" y1="${344+i*14}" x2="520" y2="${344+i*14}" stroke="#4a2f1a" stroke-width="2"/>`).join('')}
+    <ellipse cx="262" cy="378" rx="190" ry="30" fill="#7d2e3e"/>
+    <ellipse cx="262" cy="378" rx="150" ry="21" fill="#93404f"/>
+    <!-- window with snowy night -->
+    <rect x="24" y="26" width="150" height="150" rx="10" fill="#101a3d" stroke="#8a5a33" stroke-width="8"/>
+    ${stars}
+    ${after ? '' : '<circle cx="92" cy="74" r="24" fill="#fdf3c4"/><circle cx="82" cy="66" r="20" fill="#101a3d"/>'}
+    <path d="M24 150 Q70 122 112 146 T174 142 V176 H24 Z" fill="#eaf4ff"/>
+    <line x1="99" y1="26" x2="99" y2="176" stroke="#8a5a33" stroke-width="6"/>
+    <line x1="24" y1="101" x2="174" y2="101" stroke="#8a5a33" stroke-width="6"/>
+    <!-- garland -->
+    <path d="M170 34 Q268 72 366 34" fill="none" stroke="#3f7d5c" stroke-width="5"/>
+    ${garland}
+    ${after ? '' : '<path d="M262 34 l5 12 13 1 -10 8 3 13 -11 -7 -11 7 3 -13 -10 -8 13 -1 Z" fill="#ffd76a"/>'}
+    <!-- bookshelf -->
+    <rect x="392" y="104" width="104" height="84" rx="6" fill="#6b4426"/>
+    <rect x="400" y="112" width="88" height="68" fill="#4a2f1a"/>
+    ${books}
+    ${after ? '' : '<rect x="458" y="126" width="16" height="44" rx="3" fill="#d9a441"/>'}
+    <line x1="400" y1="172" x2="488" y2="172" stroke="#6b4426" stroke-width="6"/>
+    <!-- lamp -->
+    <line x1="66" y1="262" x2="66" y2="332" stroke="#333" stroke-width="6"/>
+    <path d="M38 262 L52 214 H80 L94 262 Z" fill="${after ? '#6e6257' : '#ffd76a'}"/>
+    ${after ? '' : '<circle cx="66" cy="238" r="42" fill="#ffd76a" opacity="0.28"/>'}
+    <!-- fireplace -->
+    <rect x="382" y="216" width="116" height="122" rx="8" fill="#8c4a3a"/>
+    <rect x="402" y="250" width="76" height="88" rx="34" fill="#2b1410"/>
+    <rect x="414" y="318" width="52" height="12" rx="6" fill="#5d3d24"/>
+    ${after ? '' : '<path class="flame" d="M440 318 Q414 282 430 252 Q440 276 448 254 Q468 288 440 318Z" fill="#ff8c42"/><path class="flame" d="M440 318 Q428 292 440 272 Q454 294 440 318Z" fill="#ffd76a"/>'}
+    <rect x="374" y="204" width="132" height="14" rx="6" fill="#6b4426"/>
+    <!-- Zhixia -->
+    <path d="M214 150 Q202 300 226 356 L312 356 Q336 300 322 150 Q268 118 214 150Z" fill="#eef2f7"/>
+    <path d="M226 356 L238 246 H300 L312 356 Q269 370 226 356Z" fill="#a8c8ec"/>
+    <path d="M238 246 Q269 264 300 246 L306 286 Q269 302 232 286Z" fill="#cfe2f7"/>
+    <ellipse cx="269" cy="168" rx="42" ry="48" fill="#ffe3d3"/>
+    <path d="M224 160 Q228 104 269 102 Q312 104 315 162 Q300 128 269 130 Q238 128 224 160Z" fill="#f4f7fb"/>
+    <path d="M232 116 L222 76 L254 100Z" fill="#ffffff" stroke="#cfd8e6" stroke-width="3"/>
+    <path d="M306 116 L316 76 L284 100Z" fill="#ffffff" stroke="#cfd8e6" stroke-width="3"/>
+    <path d="M235 106 L230 88 L246 100Z" fill="#ffb3c8"/>
+    <path d="M303 106 L308 88 L292 100Z" fill="#ffb3c8"/>
+    <ellipse cx="252" cy="170" rx="6" ry="9" fill="#5b7fa6"/>
+    <ellipse cx="287" cy="170" rx="6" ry="9" fill="#5b7fa6"/>
+    <circle cx="254" cy="166" r="2" fill="#fff"/><circle cx="289" cy="166" r="2" fill="#fff"/>
+    <ellipse cx="238" cy="188" rx="9" ry="5" fill="#ffb3c8" opacity=".75"/>
+    <ellipse cx="301" cy="188" rx="9" ry="5" fill="#ffb3c8" opacity=".75"/>
+    <path d="M262 192 Q269 197 277 192" fill="none" stroke="#c46a7d" stroke-width="3" stroke-linecap="round"/>
+    <g>
+      <path d="M296 116 L322 100 L320 130Z" fill="${after ? '#ff9ec4' : '#a8d4f0'}"/>
+      <path d="M296 116 L274 98 L272 128Z" fill="${after ? '#ff9ec4' : '#a8d4f0'}"/>
+      <circle cx="296" cy="116" r="8" fill="${after ? '#e87aa8' : '#7fb6e0'}"/>
+    </g>
+    <path d="M248 214 Q269 228 290 214" fill="none" stroke="#8a5a33" stroke-width="3"/>
+    ${after ? '' : '<circle cx="268" cy="208" r="11" fill="#dfe6ef" stroke="#9aa9bd" stroke-width="3"/><line x1="259" y1="212" x2="277" y2="212" stroke="#9aa9bd" stroke-width="3"/><circle cx="268" cy="217" r="3" fill="#7d8ca3"/>'}
+    <ellipse cx="232" cy="292" rx="15" ry="34" fill="#ffe3d3" transform="rotate(18 232 292)"/>
+    <ellipse cx="308" cy="292" rx="15" ry="34" fill="#ffe3d3" transform="rotate(-18 308 292)"/>
+    <!-- table, teapot, cup -->
+    <rect x="318" y="344" width="86" height="10" rx="5" fill="#6b4426"/>
+    <line x1="330" y1="354" x2="330" y2="386" stroke="#6b4426" stroke-width="7"/>
+    <line x1="392" y1="354" x2="392" y2="386" stroke="#6b4426" stroke-width="7"/>
+    <ellipse cx="348" cy="326" rx="27" ry="20" fill="${after ? '#4a7db5' : '#c94f4f'}"/>
+    <path d="M372 318 Q390 310 388 328" fill="none" stroke="${after ? '#4a7db5' : '#c94f4f'}" stroke-width="7"/>
+    <circle cx="348" cy="304" r="6" fill="#333"/>
+    <path class="steam" d="M340 296 q5 -10 0 -18 q-5 -8 0 -16" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+    <rect x="382" y="330" width="20" height="14" rx="4" fill="#fdf6e3"/>
+    <!-- cat -->
+    ${after ? '' : `<g><ellipse cx="148" cy="356" rx="34" ry="20" fill="#f2f2f2"/>
+      <circle cx="120" cy="340" r="17" fill="#f2f2f2"/>
+      <path d="M108 330 L104 314 L120 324Z" fill="#f2f2f2"/><path d="M130 328 L134 312 L142 326Z" fill="#f2f2f2"/>
+      <circle cx="114" cy="340" r="2.6" fill="#333"/><circle cx="127" cy="340" r="2.6" fill="#333"/>
+      <path d="M180 350 Q204 338 198 318" fill="none" stroke="#f2f2f2" stroke-width="9" stroke-linecap="round"/></g>`}
+    <!-- gift -->
+    ${after ? '<g><rect x="368" y="348" width="48" height="40" rx="5" fill="#c94f4f"/><rect x="386" y="348" width="12" height="40" fill="#ffd76a"/><rect x="368" y="362" width="48" height="10" fill="#ffd76a"/></g>' : ''}
+    <text x="260" y="412" text-anchor="middle" font-size="15" fill="#fdf6e3" opacity=".75">a warm cabin, snow outside</text>
+  </svg>`;
+}
+
+const panels = [document.getElementById('panelA'), document.getElementById('panelB')];
+panels[0].innerHTML = scene(false);
+panels[1].innerHTML = scene(true);
+const cursor = document.createElement('div');
+cursor.id = 'cursor';
+panels[0].appendChild(cursor);
+
+const found = new Set();
+let misses = 0, seconds = 0, timer = null, done = false;
+const $ = id => document.getElementById(id);
+const dotsEl = $('dots');
+DIFFS.forEach(() => { const d = document.createElement('span'); d.className = 'dot'; dotsEl.appendChild(d); });
+
+function fmt(s) { return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); }
+function hud() {
+  $('found').textContent = found.size;
+  $('left').textContent = DIFFS.length - found.size;
+  $('misses').textContent = misses;
+  $('time').textContent = fmt(seconds);
+  [...dotsEl.children].forEach((d,i)=>d.classList.toggle('on', i < found.size));
+}
+function startTimer() {
+  if (timer || done) return;
+  timer = setInterval(()=>{ seconds++; hud(); }, 1000);
+}
+function pct(panel, x, y) {
+  const r = panel.getBoundingClientRect();
+  return { px: x/520*100, py: y/420*100, w: r.width };
+}
+function addMark(i) {
+  const d = DIFFS[i];
+  panels.forEach(panel => {
+    const m = document.createElement('div');
+    m.className = 'mark';
+    const p = pct(panel, d.x, d.y);
+    m.style.left = p.px + '%'; m.style.top = p.py + '%';
+    m.style.width = (d.r*2/520*100) + '%';
+    m.style.aspectRatio = '1';
+    panel.appendChild(m);
+  });
+}
+function pick(sx, sy, panel) {
+  if (done) return;
+  startTimer();
+  const i = DIFFS.findIndex((d,idx)=>!found.has(idx) && Math.hypot(sx-d.x, sy-d.y) <= d.r + 8);
+  if (i >= 0) {
+    found.add(i); addMark(i); hud();
+    $('msg').textContent = 'Found: ' + DIFFS[i].name + '  (' + found.size + '/10)';
+    if (found.size === DIFFS.length) {
+      done = true; clearInterval(timer);
+      $('msg').textContent = 'All 10 found in ' + fmt(seconds) + ' with ' + misses + ' misses. Zhixia pours you hot tea. ☕';
+    }
+  } else {
+    misses++; hud();
+    panel.classList.remove('shake'); void panel.offsetWidth; panel.classList.add('shake');
+    const m = document.createElement('div');
+    m.className = 'miss'; m.textContent = '✕';
+    m.style.left = (sx/520*100) + '%'; m.style.top = (sy/420*100) + '%';
+    panel.appendChild(m); setTimeout(()=>m.remove(), 950);
+    $('msg').textContent = 'Not there — keep looking.';
+  }
+}
+panels.forEach(panel => panel.addEventListener('click', e => {
+  const r = panel.getBoundingClientRect();
+  pick((e.clientX-r.left)/r.width*520, (e.clientY-r.top)/r.height*420, panel);
+}));
+$('hintBtn').addEventListener('click', () => {
+  if (done) return;
+  startTimer();
+  const rest = DIFFS.map((d,i)=>i).filter(i=>!found.has(i));
+  if (!rest.length) return;
+  seconds += 15; hud();
+  const d = DIFFS[rest[0]];
+  panels.forEach(panel => {
+    const h = document.createElement('div');
+    h.className = 'hintring';
+    h.style.left = (d.x/520*100)+'%'; h.style.top = (d.y/420*100)+'%';
+    h.style.width = (d.r*2.4/520*100)+'%'; h.style.aspectRatio = '1';
+    panel.appendChild(h); setTimeout(()=>h.remove(), 1600);
+  });
+  $('msg').textContent = 'Hint used (+15s). Look inside the blue ring.';
+});
+$('restartBtn').addEventListener('click', () => location.reload());
+
+// Keyboard play: arrows move the ring on the left picture, Enter picks.
+let cx = 260, cy = 210, kb = false;
+function showCursor() {
+  cursor.style.display = kb ? 'block' : 'none';
+  cursor.style.left = (cx/520*100)+'%';
+  cursor.style.top = (cy/420*100)+'%';
+}
+document.addEventListener('keydown', e => {
+  const step = e.shiftKey ? 6 : 22;
+  if (e.key === 'ArrowLeft')  { cx = Math.max(0, cx-step); kb = true; }
+  else if (e.key === 'ArrowRight') { cx = Math.min(520, cx+step); kb = true; }
+  else if (e.key === 'ArrowUp')    { cy = Math.max(0, cy-step); kb = true; }
+  else if (e.key === 'ArrowDown')  { cy = Math.min(420, cy+step); kb = true; }
+  else if ((e.key === 'Enter' || e.key === ' ') && kb) { pick(cx, cy, panels[0]); e.preventDefault(); return; }
+  else if (e.key === 'h' || e.key === 'H') { $('hintBtn').click(); return; }
+  else if (e.key === 'r' || e.key === 'R') { location.reload(); return; }
+  else return;
+  e.preventDefault(); showCursor();
+});
+
+// Screenshot states: ?found=4 pre-marks the first four differences.
+const preset = parseInt(new URLSearchParams(location.search).get('found') || '0', 10);
+if (preset > 0) {
+  for (let i = 0; i < Math.min(preset, DIFFS.length); i++) { found.add(i); addMark(i); }
+  seconds = preset * 37; misses = preset > 3 ? 2 : 0;
+  if (found.size === DIFFS.length) { done = true; $('msg').textContent = 'All 10 found. Zhixia pours you hot tea. ☕'; }
+  else $('msg').textContent = 'Found ' + found.size + ' — ' + (DIFFS.length-found.size) + ' still hiding.';
+}
+hud();
+</script>
+</body>
+</html>
