@@ -203,19 +203,31 @@ function addMark(i) {
     panel.appendChild(m);
   });
 }
+let streak = 0, audioCtx = null;
+function bellChime() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(1568, t);
+    o.frequency.exponentialRampToValueAtTime(1175, t + 0.35);
+    g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+    o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + 0.55);
+  } catch (e) { /* sound is optional */ }
+}
 function pick(sx, sy, panel) {
   if (done) return;
   startTimer();
   const i = DIFFS.findIndex((d,idx)=>!found.has(idx) && Math.hypot(sx-d.x, sy-d.y) <= d.r + 8);
   if (i >= 0) {
-    found.add(i); addMark(i); hud();
-    $('msg').textContent = 'Found: ' + DIFFS[i].name + '  (' + found.size + '/10)';
+    found.add(i); addMark(i); hud(); streak++; bellChime();
+    $('msg').textContent = 'Found: ' + DIFFS[i].name + '  (' + found.size + '/10)' +
+      (streak >= 3 ? '  🔔 ' + streak + ' in a row — Zhixia\'s bell rings!' : '');
     if (found.size === DIFFS.length) {
       done = true; clearInterval(timer);
       $('msg').textContent = 'All 10 found in ' + fmt(seconds) + ' with ' + misses + ' misses. Zhixia pours you hot tea. ☕';
     }
   } else {
-    misses++; hud();
+    misses++; streak = 0; hud();
     panel.classList.remove('shake'); void panel.offsetWidth; panel.classList.add('shake');
     const m = document.createElement('div');
     m.className = 'miss'; m.textContent = '✕';
